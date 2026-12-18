@@ -20,6 +20,7 @@ import {
   INITIAL_WATER_ENTRIES,
 } from '../data/mockHealthData.js';
 import { useLocalStorage } from '../hooks/useLocalStorage.js';
+import axiosInstance from '../axiosInstance.js';
 import {
   calculateSleepMinutes,
   formatMinutesToDuration,
@@ -143,12 +144,21 @@ export function Dashboard() {
 
   const handleAddFood = (entry) => {
     setFoodEntries((prev) => [
-      { ...entry, id: `food-${Date.now()}` },
+      { ...entry, id: entry.id ?? `food-${Date.now()}` },
       ...prev,
     ]);
   };
 
-  const handleRemoveFood = (id) => {
+  const handleRemoveFood = async (id) => {
+    if (/^[a-f\d]{24}$/i.test(id)) {
+      try {
+        await axiosInstance.delete(`/food/log/${id}`);
+      } catch (err) {
+        console.error('Failed to remove food log:', err);
+        return;
+      }
+    }
+
     setFoodEntries((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -323,6 +333,7 @@ export function Dashboard() {
           >
             <FoodLog
               entries={foodEntries}
+              onEntriesChange={setFoodEntries}
               onAddFood={handleAddFood}
               onRemoveFood={handleRemoveFood}
               isModalOpen={isFoodModalOpen}

@@ -1,13 +1,15 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Plus, Trash2, Utensils } from 'lucide-react';
-import { formatTime12Hour, getCurrentTime24 } from '../utils/healthUtils.js';
-import { Modal } from './Modal.jsx';
+import { formatTime12Hour } from '../utils/healthUtils.js';
+import axiosInstance from '../axiosInstance.js';
+import { FoodLogForm } from './FoodLogForm.jsx';
 
 const MEAL_CATEGORIES = ['Breakfast', 'Lunch', 'Dinner', 'Snacks'];
 const FILTER_OPTIONS = ['All', ...MEAL_CATEGORIES];
 
 export function FoodLog({
   entries,
+  onEntriesChange,
   onAddFood,
   onRemoveFood,
   isModalOpen,
@@ -15,17 +17,50 @@ export function FoodLog({
   onCloseModal,
 }) {
   const [selectedMealFilter, setSelectedMealFilter] = useState('All');
+  const [isLoadingEntries, setIsLoadingEntries] = useState(true);
+  const [loadError, setLoadError] = useState('');
 
-  // Form state
-  const [name, setName] = useState('');
-  const [mealType, setMealType] = useState('Breakfast');
-  const [quantity, setQuantity] = useState('');
-  const [calories, setCalories] = useState('');
-  const [protein, setProtein] = useState('');
-  const [carbs, setCarbs] = useState('');
-  const [fats, setFats] = useState('');
-  const [time, setTime] = useState(getCurrentTime24());
-  const [error, setError] = useState('');
+  useEffect(() => {
+    let isCurrent = true;
+
+    const fetchTodayEntries = async () => {
+      try {
+        const now = new Date();
+        const date = new Date(
+          now.getTime() - now.getTimezoneOffset() * 60000
+        ).toISOString().slice(0, 10);
+        const { data } = await axiosInstance.get('/food/log', {
+          params: { date },
+        });
+
+        if (!isCurrent) return;
+        onEntriesChange(data.map((item) => ({
+          id: item.id,
+          foodId: item.food_id,
+          name: item.name,
+          mealType: item.meal_type,
+          quantity: `${item.quantity_grams} g`,
+          calories: Number(item.calories),
+          protein: Number(item.protein),
+          carbs: Number(item.carbs),
+          fats: Number(item.fat),
+          fiber: Number(item.fiber),
+          time: item.time,
+        })));
+        setLoadError('');
+      } catch (err) {
+        console.error('Failed to fetch today’s food log:', err);
+        if (isCurrent) setLoadError('Could not load today’s food log.');
+      } finally {
+        if (isCurrent) setIsLoadingEntries(false);
+      }
+    };
+
+    fetchTodayEntries();
+    return () => {
+      isCurrent = false;
+    };
+  }, [onEntriesChange]);
 
   const filteredEntries =
     selectedMealFilter === 'All'
@@ -41,59 +76,6 @@ export function FoodLog({
     }),
     { calories: 0, protein: 0, carbs: 0, fats: 0 }
   );
-
-  const resetForm = () => {
-    setName('');
-    setMealType('Breakfast');
-    setQuantity('');
-    setCalories('');
-    setProtein('');
-    setCarbs('');
-    setFats('');
-    setTime(getCurrentTime24());
-    setError('');
-  };
-
-  const handleClose = () => {
-    setError('');
-    onCloseModal();
-  };
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-    const trimmedName = name.trim();
-    const calNum = Number(calories);
-    const proNum = Number(protein || 0);
-    const carbNum = Number(carbs || 0);
-    const fatNum = Number(fats || 0);
-
-    if (!trimmedName) {
-      setError('Please enter a food name.');
-      return;
-    }
-    if (!calories || Number.isNaN(calNum) || calNum <= 0) {
-      setError('Please enter valid calories greater than 0.');
-      return;
-    }
-    if (proNum < 0 || carbNum < 0 || fatNum < 0) {
-      setError('Macronutrient values cannot be negative.');
-      return;
-    }
-
-    onAddFood({
-      name: trimmedName,
-      mealType,
-      quantity: quantity.trim() || '1 serving',
-      calories: Math.round(calNum),
-      protein: Number(proNum.toFixed(1)),
-      carbs: Number(carbNum.toFixed(1)),
-      fats: Number(fatNum.toFixed(1)),
-      time: time || getCurrentTime24(),
-    });
-
-    resetForm();
-    onCloseModal();
-  };
 
   return (
     <section
@@ -112,10 +94,7 @@ export function FoodLog({
 
         <button
           type="button"
-          onClick={() => {
-            setTime(getCurrentTime24());
-            onOpenModal();
-          }}
+          onClick={onOpenModal}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#EEF6F0] hover:bg-[#E1EFE5] text-[#2F6842] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -146,7 +125,16 @@ export function FoodLog({
 
       {/* Entries list */}
       <div className="mt-4 divide-y divide-[#ECEEEB] flex-1">
-        {filteredEntries.length === 0 ? (
+        {loadError && (
+          <p role="alert" className="py-2 text-xs text-[#A12D23]">
+            {loadError}
+          </p>
+        )}
+        {isLoadingEntries && entries.length === 0 ? (
+          <p className="py-10 text-center text-sm text-[#646B66]">
+            Loading today&apos;s food log…
+          </p>
+        ) : filteredEntries.length === 0 ? (
           <div className="py-10 text-center">
             <div className="mx-auto w-10 h-10 rounded-xl bg-[#F4F6F3] text-[#7A827C] flex items-center justify-center mb-3">
               <Utensils className="w-5 h-5" />
@@ -203,165 +191,11 @@ export function FoodLog({
         )}
       </div>
 
-      {/* Add Food Modal */}
-      <Modal
+      <FoodLogForm
         isOpen={isModalOpen}
-        onClose={handleClose}
-        title="Add Food Entry"
-        subtitle="Log a meal or snack to update your daily calories and macros."
-      >
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {error && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-[#FDF2F2] border border-[#F5D0CE] text-xs font-medium text-[#A12D23]">
-              {error}
-            </div>
-          )}
-
-          <div>
-            <label htmlFor="food-name" className="block text-xs font-medium text-[#545B56] mb-1.5">
-              Food Name
-            </label>
-            <input
-              id="food-name"
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g., Oatmeal with Almonds"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] placeholder:text-[#9AA19C] bg-white"
-              autoFocus
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="food-meal" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Meal Type
-              </label>
-              <select
-                id="food-meal"
-                value={mealType}
-                onChange={(e) => setMealType(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] bg-white"
-              >
-                {MEAL_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="food-qty" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Quantity
-              </label>
-              <input
-                id="food-qty"
-                type="text"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                placeholder="e.g., 1 bowl / 200g"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] placeholder:text-[#9AA19C] bg-white"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label htmlFor="food-cal" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Calories (kcal)
-              </label>
-              <input
-                id="food-cal"
-                type="number"
-                min="1"
-                step="1"
-                value={calories}
-                onChange={(e) => setCalories(e.target.value)}
-                placeholder="320"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] placeholder:text-[#9AA19C] bg-white tabular-nums"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="food-time" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Time Consumed
-              </label>
-              <input
-                id="food-time"
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] bg-white tabular-nums"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label htmlFor="food-protein" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Protein (g)
-              </label>
-              <input
-                id="food-protein"
-                type="number"
-                min="0"
-                step="0.1"
-                value={protein}
-                onChange={(e) => setProtein(e.target.value)}
-                placeholder="14"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] placeholder:text-[#9AA19C] bg-white tabular-nums"
-              />
-            </div>
-            <div>
-              <label htmlFor="food-carbs" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Carbs (g)
-              </label>
-              <input
-                id="food-carbs"
-                type="number"
-                min="0"
-                step="0.1"
-                value={carbs}
-                onChange={(e) => setCarbs(e.target.value)}
-                placeholder="42"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] placeholder:text-[#9AA19C] bg-white tabular-nums"
-              />
-            </div>
-            <div>
-              <label htmlFor="food-fats" className="block text-xs font-medium text-[#545B56] mb-1.5">
-                Fats (g)
-              </label>
-              <input
-                id="food-fats"
-                type="number"
-                min="0"
-                step="0.1"
-                value={fats}
-                onChange={(e) => setFats(e.target.value)}
-                placeholder="9"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-[#DCE0DA] text-sm text-[#1A1D1B] placeholder:text-[#9AA19C] bg-white tabular-nums"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={handleClose}
-              className="px-4 py-2.5 rounded-xl text-xs font-semibold text-[#545B56] hover:bg-[#F3F5F2] transition-colors"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2.5 rounded-xl bg-[#65A878] hover:bg-[#559668] text-white text-xs font-semibold transition-colors"
-            >
-              Add Food
-            </button>
-          </div>
-        </form>
-      </Modal>
+        onClose={onCloseModal}
+        onAddFood={onAddFood}
+      />
     </section>
   );
 }
